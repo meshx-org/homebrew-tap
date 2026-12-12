@@ -1,48 +1,63 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Formula/yel.rb for a yel release (meshx-org/yel), from the release's archives: each target's URL
 # and SHA-256. update.yml runs it for each release; by hand:
 #
 #   gh release download pre-alpha-3 -R meshx-org/yel -D tmp -p 'yel-*.tar.gz'
 #   scripts/yel.sh pre-alpha-3 tmp > Formula/yel.rb
-set -eu
-tag=${1:?usage: scripts/yel.sh <tag> <archives dir>}
-archives=${2:?usage: scripts/yel.sh <tag> <archives dir>}
-repo=meshx-org/yel
-base="https://github.com/$repo/releases/download/$tag"
+set -euo pipefail
+shopt -s inherit_errexit
 
-sum() {
-	file="$archives/yel-$1.tar.gz"
-	[ -f "$file" ] || { echo "formula: no $file" >&2; exit 1; }
-	if command -v sha256sum > /dev/null 2>&1; then sha256sum "$file" | cut -d' ' -f1; else shasum -a 256 "$file" | cut -d' ' -f1; fi
-}
+tag="${1:?usage: scripts/yel.sh <tag> <archives dir>}"
+archives="${2:?usage: scripts/yel.sh <tag> <archives dir>}"
+repo="meshx-org/yel"
+base="https://github.com/${repo}/releases/download/${tag}"
+
+# each target's archive's SHA-256
+declare -A sha
+for target in darwin-arm64 darwin-x64 linux-arm64 linux-x64
+do
+  file="${archives}/yel-${target}.tar.gz"
+  if [[ ! -f "${file}" ]]
+  then
+    echo "formula: no ${file}" >&2
+    exit 1
+  fi
+  if command -v sha256sum >/dev/null 2>&1
+  then
+    sum="$(sha256sum "${file}")"
+  else
+    sum="$(shasum -a 256 "${file}")"
+  fi
+  sha["${target//-/_}"]="${sum%% *}"
+done
 
 cat <<EOF
-# Written by scripts/yel.sh for $tag (update.yml): do not edit by hand.
+# Written by scripts/yel.sh for ${tag} (update.yml): do not edit by hand.
 class Yel < Formula
   desc "Compiler for the yel programming language"
-  homepage "https://github.com/$repo"
-  version "$tag"
+  homepage "https://github.com/${repo}"
+  version "${tag}"
   license "MIT"
 
   on_macos do
     on_arm do
-      url "$base/yel-darwin-arm64.tar.gz"
-      sha256 "$(sum darwin-arm64)"
+      url "${base}/yel-darwin-arm64.tar.gz"
+      sha256 "${sha[darwin_arm64]}"
     end
     on_intel do
-      url "$base/yel-darwin-x64.tar.gz"
-      sha256 "$(sum darwin-x64)"
+      url "${base}/yel-darwin-x64.tar.gz"
+      sha256 "${sha[darwin_x64]}"
     end
   end
 
   on_linux do
     on_arm do
-      url "$base/yel-linux-arm64.tar.gz"
-      sha256 "$(sum linux-arm64)"
+      url "${base}/yel-linux-arm64.tar.gz"
+      sha256 "${sha[linux_arm64]}"
     end
     on_intel do
-      url "$base/yel-linux-x64.tar.gz"
-      sha256 "$(sum linux-x64)"
+      url "${base}/yel-linux-x64.tar.gz"
+      sha256 "${sha[linux_x64]}"
     end
   end
 
