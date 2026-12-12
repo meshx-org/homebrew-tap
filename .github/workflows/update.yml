@@ -1,0 +1,159 @@
+name: formula update
+
+# A formula moved to a release: started by the release workflow of the formula's repository (a
+# formula-update repository_dispatch, client_payload { formula, tag }), or by hand. It writes
+# Formula/<formula>.rb from the release's assets and opens a PR that merges itself once
+# brew test-bot passes. See RELEASE.md.
+on:
+  repository_dispatch:
+    types: [formula-update]
+  workflow_dispatch:
+    inputs:
+      formula:
+        description: Formula to update
+        required: true
+        type: choice
+        options: [yel, meshx]
+      tag:
+        description: Release tag (yel pre-alpha-3, meshx meshx-v0.2.0)
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: formula-update-${{ github.event.client_payload.formula || inputs.formula }}
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # exchanged with octo-sts for the formula-update token
+      id-token: write
+    env:
+      FORMULA: ${{ github.event.client_payload.formula || inputs.formula }}
+      TAG: ${{ github.event.client_payload.tag || inputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # what each formula is made from: its repository, its tags, its release's assets
+      - name: Check inputs
+        id: formula
+        run: |
+          set -euo pipefail
+          case "$FORMULA" in
+          yel)
+            repo=meshx-org/yel
+            tag_re='^pre-alpha-[0-9]+$'
+            patterns="yel-*.tar.gz"
+            ;;
+          meshx)
+            repo=meshx-org/meshx
+            tag_re='^meshx-v[0-9]+\.[0-9]+\.[0-9]+$'
+            patterns="meshx-*-apple-darwin meshx-*-unknown-linux-musl"
+            ;;
+          *)
+            echo "::error::formula must be yel or meshx, got '$FORMULA'"
+            exit 1
+            ;;
+          esac
+          if [[ ! "$TAG" =~ $tag_re ]]; then
+            echo "::error::a $FORMULA tag is $tag_re, got '$TAG'"
+            exit 1
+          fi
+          {
+            echo "repo=$repo"
+            echo "patterns=$patterns"
+          } >> "$GITHUB_OUTPUT"
+
+      # Releases can land out of order, and the tap tracks only the newest (a formula's tags share
+      # their prefix, so a version sort orders them)
+      - name: Skip releases the formula already covers
+        id: newer
+        run: |
+          set -euo pipefail
+          file="Formula/$FORMULA.rb"
+          if [[ ! -f "$file" ]]; then echo "skip=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          current="$(grep -oE 'releases/download/[^/]+/' "$file" | head -1 | cut -d/ -f3)"
+          newest="$(printf '%s\n%s\n' "$current" "$TAG" | sort -V | tail -1)"
+          if [[ "$TAG" == "$current" || "$newest" != "$TAG" ]]; then
+            echo "::notice::Formula/$FORMULA.rb is at $current; not moving it to $TAG."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download the release's assets
+        if: steps.newer.outputs.skip == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ steps.formula.outputs.repo }}
+          PATTERNS: ${{ steps.formula.outputs.patterns }}
+        run: |
+          set -euo pipefail
+          args=()
+          for pattern in $PATTERNS; do args+=(-p "$pattern"); done
+          gh release download "$TAG" -R "$REPO" -D tmp/ "${args[@]}"
+
+      - name: Write the formula
+        if: steps.newer.outputs.skip == 'false'
+        run: |
+          set -euo pipefail
+          "scripts/$FORMULA.sh" "$TAG" tmp > "Formula/$FORMULA.rb"
+          git diff --stat
+
+      # an app token (not GITHUB_TOKEN), so the PR runs test-bot and can queue its own auto-merge
+      - name: Get a formula-update token from octo-sts
+        if: steps.newer.outputs.skip == 'false'
+        id: octo-sts
+        uses: octo-sts/action@f603d3be9d8dd9871a265776e625a27b00effe05 # v1.1.1
+        with:
+          scope: ${{ github.repository }}
+          identity: formula-update
+
+      - name: Open the PR
+        if: steps.newer.outputs.skip == 'false'
+        id: pr
+        uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8.1.1
+        with:
+          token: ${{ steps.octo-sts.outputs.token }}
+          add-paths: Formula/${{ env.FORMULA }}.rb
+          commit-message: ${{ env.FORMULA }} ${{ env.TAG }}
+          title: ${{ env.FORMULA }} ${{ env.TAG }}
+          body: |
+            Formula/${{ env.FORMULA }}.rb for [${{ env.TAG }}](https://github.com/${{ steps.formula.outputs.repo }}/releases/tag/${{ env.TAG }}).
+
+            Auto-merge is queued: this PR merges itself once `brew test-bot` passes on macOS and Linux. If a check fails, the formula stays where it was until this PR is fixed or superseded.
+          branch: release/${{ env.FORMULA }}-${{ env.TAG }}
+          # (committed through the API: signed by GitHub)
+          sign-commits: true
+
+      - name: Queue auto-merge
+        if: steps.newer.outputs.skip == 'false' && steps.pr.outputs.pull-request-number != ''
+        env:
+          GH_TOKEN: ${{ steps.octo-sts.outputs.token }}
+          PR: ${{ steps.pr.outputs.pull-request-number }}
+        run: gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --auto --squash --delete-branch
+
+      - name: Close superseded PRs of this formula
+        if: steps.newer.outputs.skip == 'false' && steps.pr.outputs.pull-request-number != ''
+        env:
+          GH_TOKEN: ${{ steps.octo-sts.outputs.token }}
+          PR: ${{ steps.pr.outputs.pull-request-number }}
+        run: |
+          set -euo pipefail
+          gh pr list --repo "$GITHUB_REPOSITORY" --state open --limit 100 \
+            --json number,headRefName \
+            --jq ".[] | select(.headRefName | startswith(\"release/$FORMULA-\")) | \"\(.number) \(.headRefName)\"" |
+          while read -r number branch; do
+            old="${branch#"release/$FORMULA-"}"
+            if [[ "$number" == "$PR" ]]; then continue; fi
+            if [[ "$(printf '%s\n%s\n' "$old" "$TAG" | sort -V | tail -1)" == "$TAG" ]]; then
+              gh pr close "$number" --repo "$GITHUB_REPOSITORY" --delete-branch \
+                --comment "Superseded by #$PR ($FORMULA $TAG)."
+            fi
+          done

@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/octo-sts/app/refs/heads/main/pkg/octosts/octosts.TrustPolicy.json
+
+# meshx.yaml in meshx-org/meshx, run for a meshx-v<version> tag: the formula-update
+# repository_dispatch that starts update.yml here.
+issuer: https://token.actions.githubusercontent.com
+subject_pattern: repo:meshx-org/meshx:ref:refs/tags/meshx-v[0-9]+\.[0-9]+\.[0-9]+
+claim_pattern:
+  job_workflow_ref: meshx-org/meshx/\.github/workflows/meshx\.yaml@refs/tags/meshx-v[0-9]+\.[0-9]+\.[0-9]+
+
+# repository_dispatch requires contents: write
+permissions:
+  contents: write

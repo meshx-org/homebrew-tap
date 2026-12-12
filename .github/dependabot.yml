@@ -1,0 +1,22 @@
+# Version updates for the actions the workflows pin by commit SHA, which otherwise never change on
+# their own.
+version: 2
+
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    # Wait a week after a release before proposing it, so a compromised or broken version has time
+    # to be noticed and pulled.
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: ci
+    groups:
+      # One pull request a week for minor and patch releases; a new major version still gets its
+      # own, since it may need workflow changes.
+      github-actions:
+        update-types:
+          - minor
+          - patch
