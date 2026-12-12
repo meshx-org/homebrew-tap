@@ -14,18 +14,21 @@ base="https://github.com/${repo}/releases/download/${tag}"
 
 # each target's archive's SHA-256
 declare -A sha
-for target in darwin-arm64 darwin-x64 linux-arm64 linux-x64; do
+for target in darwin-arm64 darwin-x64 linux-arm64 linux-x64
+do
   file="${archives}/yel-${target}.tar.gz"
-  if [[ ! -f "${file}" ]]; then
+  if [[ ! -f "${file}" ]]
+  then
     echo "formula: no ${file}" >&2
     exit 1
   fi
-  if command -v sha256sum >/dev/null 2>&1; then
+  if command -v sha256sum >/dev/null 2>&1
+  then
     sum="$(sha256sum "${file}")"
   else
     sum="$(shasum -a 256 "${file}")"
   fi
-  sha["${target}"]="${sum%% *}"
+  sha["${target//-/_}"]="${sum%% *}"
 done
 
 cat <<EOF
@@ -39,22 +42,22 @@ class Yel < Formula
   on_macos do
     on_arm do
       url "${base}/yel-darwin-arm64.tar.gz"
-      sha256 "${sha[darwin-arm64]}"
+      sha256 "${sha[darwin_arm64]}"
     end
     on_intel do
       url "${base}/yel-darwin-x64.tar.gz"
-      sha256 "${sha[darwin-x64]}"
+      sha256 "${sha[darwin_x64]}"
     end
   end
 
   on_linux do
     on_arm do
       url "${base}/yel-linux-arm64.tar.gz"
-      sha256 "${sha[linux-arm64]}"
+      sha256 "${sha[linux_arm64]}"
     end
     on_intel do
       url "${base}/yel-linux-x64.tar.gz"
-      sha256 "${sha[linux-x64]}"
+      sha256 "${sha[linux_x64]}"
     end
   end
 

@@ -16,18 +16,21 @@ version="${tag#meshx-v}"
 
 # each target's url, sha256 and install (the release's assets are the bare binaries)
 declare -A block
-for target in aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-musl x86_64-unknown-linux-musl; do
+for target in aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-musl x86_64-unknown-linux-musl
+do
   file="${binaries}/meshx-${target}"
-  if [[ ! -f "${file}" ]]; then
+  if [[ ! -f "${file}" ]]
+  then
     echo "formula: no ${file}" >&2
     exit 1
   fi
-  if command -v sha256sum >/dev/null 2>&1; then
+  if command -v sha256sum >/dev/null 2>&1
+  then
     sum="$(sha256sum "${file}")"
   else
     sum="$(shasum -a 256 "${file}")"
   fi
-  printf -v "block[${target}]" '      url "%s"\n      sha256 "%s"\n\n      define_method(:install) do\n        bin.install "%s" => "meshx"\n      end' \
+  printf -v "block[${target//-/_}]" '      url "%s"\n      sha256 "%s"\n\n      define_method(:install) do\n        bin.install "%s" => "meshx"\n      end' \
     "${base}/meshx-${target}" "${sum%% *}" "meshx-${target}"
 done
 
@@ -41,19 +44,19 @@ class Meshx < Formula
 
   on_macos do
     on_arm do
-${block[aarch64-apple-darwin]}
+${block[aarch64_apple_darwin]}
     end
     on_intel do
-${block[x86_64-apple-darwin]}
+${block[x86_64_apple_darwin]}
     end
   end
 
   on_linux do
     on_arm do
-${block[aarch64-unknown-linux-musl]}
+${block[aarch64_unknown_linux_musl]}
     end
     on_intel do
-${block[x86_64-unknown-linux-musl]}
+${block[x86_64_unknown_linux_musl]}
     end
   end
 
